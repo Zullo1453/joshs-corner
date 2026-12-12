@@ -38,14 +38,27 @@ def _age_label(age_days: int | None) -> str:
 
 
 def collect_health(app) -> dict:
-    """Run non-mutating SQLite, migration, and backup checks; never expose paths."""
-    integrity = db.session.execute(text("PRAGMA integrity_check")).scalar() == "ok"
-    foreign_keys = list(db.session.execute(text("PRAGMA foreign_key_check")))
-    try:
-        current = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
-    except OperationalError:
-        # Isolated test databases created from models have no migration ledger.
-        current = None
+    """Run read-only checks appropriate to the active database dialect."""
+    is_sqlite = db.engine.dialect.name == "sqlite"
+    current = None
+    if is_sqlite:
+        integrity = db.session.execute(text("PRAGMA integrity_check")).scalar() == "ok"
+        foreign_keys_ok = not list(db.session.execute(text("PRAGMA foreign_key_check")))
+        try:
+            current = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
+        except OperationalError:
+            # Isolated SQLite tests created from models have no migration ledger.
+            pass
+    else:
+        integrity, foreign_keys_ok, has_ledger = db.session.execute(text("""
+            SELECT true, NOT EXISTS (
+                SELECT FROM pg_catalog.pg_constraint
+                WHERE connamespace = current_schema()::regnamespace
+                  AND contype = 'f' AND NOT convalidated
+            ), to_regclass('alembic_version') IS NOT NULL
+        """)).one()
+        if has_ledger:
+            current = db.session.execute(text("SELECT version_num FROM alembic_version")).scalar()
     config = Config(str(Path(app.root_path).parent / "migrations" / "alembic.ini"))
     config.set_main_option("script_location", str(Path(app.root_path).parent / "migrations"))
     expected = ScriptDirectory.from_config(config).get_current_head()
@@ -53,12 +66,16 @@ def collect_health(app) -> dict:
     rolling, monthly = _backup_status(backup_root / "rolling"), _backup_status(backup_root / "monthly")
     status = "Healthy"
     message = "All core checks passed."
-    if not integrity or foreign_keys or current != expected:
+    if not integrity or not foreign_keys_ok or current != expected:
         status, message = "Problem", "A database or migration check needs attention."
     elif not (rolling["present"] and rolling["valid"] and monthly["present"] and monthly["valid"]):
         status, message = "Attention", "A validated backup is not currently available in every local retention set."
     return {
-        "status": status, "message": message, "database": {"integrity": integrity, "foreign_keys": not foreign_keys, "migration_current": current == expected},
+        "status": status, "message": message, "database": {
+            "integrity": integrity, "foreign_keys": foreign_keys_ok,
+            "migration_current": current == expected,
+            "check_label": "SQLite integrity" if is_sqlite else "PostgreSQL connectivity",
+        },
         "backups": {"rolling": {**rolling, "age_label": _age_label(rolling["age_days"])}, "monthly": {**monthly, "age_label": _age_label(monthly["age_days"])}},
         "local_only": True,
     }

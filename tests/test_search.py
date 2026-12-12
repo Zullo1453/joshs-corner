@@ -77,7 +77,16 @@ def test_short_query_does_no_database_work(client, app, query):
 def test_all_supported_modules_exact_targets_and_no_mutation(client, app):
     app.config["SEARCH_TODAY"] = DAY
     with app.app_context():
-        seed_records()
+        _, note, todo, rule, project, deadline, upcoming, game, watchlist, reading, exercise = seed_records()
+        recurrence_anchor = f"recurrence-{rule.id}"
+        destinations = {
+            "Journal": "/journal/entry/2026-09-02", "Note": f"/notes/?note_id={note.id}",
+            "To-Do": f"/todos/task/{todo.id}", "Recurring To-Do": f"/todos/recurring#{recurrence_anchor}",
+            "Project": f"/todos/projects/{project.id}", "Deadline": f"/deadlines/{deadline.id}",
+            "Upcoming": f"/upcoming/{upcoming.id}", "Game": f"/games/?game_id={game.id}",
+            "Watchlist": f"/watchlist/?item_id={watchlist.id}", "Reading": f"/reading/?book_id={reading.id}",
+            "Exercise": f"/gym/exercises/{exercise.id}",
+        }
         before = list(db.session.execute(select(TaskOccurrence)).scalars())
     result = search(client, "  PUBLIC   economics ")
     assert {item["result_type"] for item in result} == {
@@ -85,14 +94,6 @@ def test_all_supported_modules_exact_targets_and_no_mutation(client, app):
         "Upcoming", "Game", "Watchlist", "Reading", "Exercise",
     }
     assert len(result) == 11
-    destinations = {
-        "Journal": "/journal/entry/2026-09-02", "Note": "/notes/?note_id=1",
-        "To-Do": "/todos/task/1", "Recurring To-Do": "/todos/recurring#recurrence-1",
-        "Project": "/todos/projects/1", "Deadline": "/deadlines/1",
-        "Upcoming": "/upcoming/1", "Game": "/games/?game_id=1",
-        "Watchlist": "/watchlist/?item_id=1", "Reading": "/reading/?book_id=1",
-        "Exercise": "/gym/exercises/1",
-    }
     for item in result:
         assert item["destination_url"].split("#")[0] == destinations[item["result_type"]].split("#")[0]
         assert len(item["snippet"]) <= 160
@@ -101,7 +102,7 @@ def test_all_supported_modules_exact_targets_and_no_mutation(client, app):
         assert page.status_code == 200
         assert item["title"].encode() in page.data
         assert "score" not in item and "record_id" not in item
-    assert b'id="recurrence-1"' in client.get("/todos/recurring").data
+    assert f'id="{recurrence_anchor}"'.encode() in client.get("/todos/recurring").data
     with app.app_context():
         assert list(db.session.execute(select(TaskOccurrence)).scalars()) == before
 
@@ -133,13 +134,14 @@ def test_play_entry_only_match_is_grouped_and_links_to_game(client, app):
         game = GameJournal(title="Quiet game")
         db.session.add(game)
         db.session.flush()
+        game_id = game.id
         db.session.add_all([GamePlayEntry(game_id=game.id, title="Quantum session", played_on=DAY, body="<p>Hidden narrative</p>") for _ in range(70)])
         db.session.commit()
     result = search(client, "quantum narrative")
     assert len(result) == 1
     assert result[0]["title"] == "Quiet game"
     assert "Play log" in result[0]["status"]
-    assert result[0]["destination_url"] == "/games/?game_id=1#play-log-title"
+    assert result[0]["destination_url"] == f"/games/?game_id={game_id}#play-log-title"
 
 
 @pytest.mark.parametrize("query", ["2026-09-02", "2 September 2026", "02 Sep 2026", "02/09/2026"])
