@@ -4,6 +4,7 @@ from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Float, ForeignK
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from .extensions import db
+from .ownership import Owned
 
 
 def utc_now():
@@ -17,22 +18,23 @@ class TimestampMixin:
     )
 
 
-class JournalEntry(TimestampMixin, db.Model):
+class JournalEntry(Owned, TimestampMixin, db.Model):
     id: Mapped[int] = mapped_column(primary_key=True)
-    entry_date: Mapped[date] = mapped_column(Date, unique=True, nullable=False, index=True)
+    __table_args__ = (UniqueConstraint("user_id", "entry_date", name="uq_journal_owner_date"),)
+    entry_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     body: Mapped[str] = mapped_column(Text, default="", nullable=False)
     deadline_link: Mapped["Deadline | None"] = relationship(back_populates="source_journal_entry", uselist=False)
     upcoming_link: Mapped["UpcomingEvent | None"] = relationship(back_populates="source_journal_entry", uselist=False)
 
 
-class Note(TimestampMixin, db.Model):
+class Note(Owned, TimestampMixin, db.Model):
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(200), default="Untitled", nullable=False)
     body: Mapped[str] = mapped_column(Text, default="", nullable=False)
     is_favourite: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
-class Todo(TimestampMixin, db.Model):
+class Todo(Owned, TimestampMixin, db.Model):
     id: Mapped[int] = mapped_column(primary_key=True)
     text: Mapped[str] = mapped_column(String(500), nullable=False)
     notes: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
@@ -51,7 +53,7 @@ class Todo(TimestampMixin, db.Model):
     activities: Mapped[list["TodoActivity"]] = relationship(back_populates="todo")
 
 
-class RecurrenceRule(TimestampMixin, db.Model):
+class RecurrenceRule(Owned, TimestampMixin, db.Model):
     """Standalone To-Do recurrence definition; project tasks intentionally do not use it."""
     id: Mapped[int] = mapped_column(primary_key=True)
     text: Mapped[str] = mapped_column(String(500), nullable=False)
@@ -88,7 +90,7 @@ class TodoActivity(db.Model):
     todo: Mapped[Todo] = relationship(back_populates="activities")
 
 
-class Project(TimestampMixin, db.Model):
+class Project(Owned, TimestampMixin, db.Model):
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
@@ -113,7 +115,7 @@ class ProjectActivity(db.Model):
     todo: Mapped[Todo | None] = relationship()
 
 
-class GameJournal(TimestampMixin, db.Model):
+class GameJournal(Owned, TimestampMixin, db.Model):
     __table_args__ = (
         CheckConstraint("rating IS NULL OR (rating >= 0 AND rating <= 5)", name="game_rating_range"),
         CheckConstraint("hours_played IS NULL OR hours_played >= 0", name="game_hours_nonnegative"),
@@ -140,7 +142,7 @@ class GamePlayEntry(TimestampMixin, db.Model):
     game: Mapped[GameJournal] = relationship(back_populates="play_entries")
 
 
-class WatchlistItem(TimestampMixin, db.Model):
+class WatchlistItem(Owned, TimestampMixin, db.Model):
     __table_args__ = (
         CheckConstraint("rating IS NULL OR (rating >= 0 AND rating <= 5)", name="watch_rating_range"),
     )
@@ -156,7 +158,7 @@ class WatchlistItem(TimestampMixin, db.Model):
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
 
-class ReadingItem(TimestampMixin, db.Model):
+class ReadingItem(Owned, TimestampMixin, db.Model):
     __table_args__ = (
         CheckConstraint("rating IS NULL OR (rating >= 0 AND rating <= 5)", name="reading_rating_range"),
         CheckConstraint(
@@ -175,7 +177,7 @@ class ReadingItem(TimestampMixin, db.Model):
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
 
-class Attachment(db.Model):
+class Attachment(Owned, db.Model):
     """A locally stored image linked to one rich-text record or a draft token."""
 
     __table_args__ = (
@@ -197,7 +199,7 @@ class Attachment(db.Model):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
-class Automation(TimestampMixin, db.Model):
+class Automation(Owned, TimestampMixin, db.Model):
     """Generic automation metadata; provider-specific settings belong in later stages."""
 
     __table_args__ = (
@@ -259,11 +261,11 @@ class AutomationRun(db.Model):
         return value
 
 
-class WeatherLocation(TimestampMixin, db.Model):
+class WeatherLocation(Owned, TimestampMixin, db.Model):
     """A location explicitly chosen by the local user for manual weather checks."""
 
     __table_args__ = (
-        UniqueConstraint("display_name", "latitude", "longitude", name="weather_location_identity"),
+        UniqueConstraint("user_id", "display_name", "latitude", "longitude", name="weather_location_identity"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -279,12 +281,12 @@ class WeatherLocation(TimestampMixin, db.Model):
     cached_weather_json: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
 
 
-class CurrencyPair(TimestampMixin, db.Model):
+class CurrencyPair(Owned, TimestampMixin, db.Model):
     """A manually saved reference-rate pair with a compact local cache."""
 
     __table_args__ = (
         CheckConstraint("base_currency <> quote_currency", name="currency_pair_distinct"),
-        UniqueConstraint("base_currency", "quote_currency", name="currency_pair_identity"),
+        UniqueConstraint("user_id", "base_currency", "quote_currency", name="currency_pair_identity"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -306,7 +308,7 @@ class CurrencyPair(TimestampMixin, db.Model):
 
 # "list" is intentionally avoided as a table name: checklists stays clear and
 # portable across SQLite and PostgreSQL while the product remains called Lists.
-class Checklist(TimestampMixin, db.Model):
+class Checklist(Owned, TimestampMixin, db.Model):
     __tablename__ = "checklists"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -350,7 +352,7 @@ class ListItem(TimestampMixin, db.Model):
     section: Mapped[ListSection | None] = relationship(back_populates="items")
 
 
-class ListTemplate(TimestampMixin, db.Model):
+class ListTemplate(Owned, TimestampMixin, db.Model):
     __tablename__ = "list_templates"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -392,7 +394,7 @@ class ListTemplateItem(TimestampMixin, db.Model):
 BODY_PARTS = ("Chest", "Back", "Shoulders", "Biceps", "Triceps", "Legs", "Core", "Other")
 
 
-class Exercise(TimestampMixin, db.Model):
+class Exercise(Owned, TimestampMixin, db.Model):
     """A reusable exercise. Archiving retains all historical workout records."""
 
     __table_args__ = (
@@ -419,7 +421,7 @@ class Exercise(TimestampMixin, db.Model):
 
 
 
-class WorkoutTemplate(TimestampMixin, db.Model):
+class WorkoutTemplate(Owned, TimestampMixin, db.Model):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     exercises: Mapped[list["WorkoutTemplateExercise"]] = relationship(
@@ -438,10 +440,11 @@ class WorkoutTemplateExercise(db.Model):
     exercise: Mapped[Exercise] = relationship()
 
 
-class RunRoute(TimestampMixin, db.Model):
+class RunRoute(Owned, TimestampMixin, db.Model):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
-    name_key: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
+    __table_args__ = (UniqueConstraint("user_id", "name_key", name="uq_route_owner_name"),)
+    name_key: Mapped[str] = mapped_column(String(320), nullable=False)
     distance_km: Mapped[object | None] = mapped_column(Numeric(8, 3), nullable=True)
     notes: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
 
@@ -461,7 +464,7 @@ class Run(TimestampMixin, db.Model):
     route: Mapped[RunRoute] = relationship()
 
 
-class WorkoutSession(TimestampMixin, db.Model):
+class WorkoutSession(Owned, TimestampMixin, db.Model):
     """One workout occurrence. The UI resumes the unfinished session for today."""
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -519,7 +522,7 @@ class ExerciseSet(TimestampMixin, db.Model):
     workout_exercise: Mapped[WorkoutExercise] = relationship(back_populates="sets")
 
 
-class Deadline(TimestampMixin, db.Model):
+class Deadline(Owned, TimestampMixin, db.Model):
     """An independent, date-bound commitment; it deliberately does not create a Todo."""
 
     __table_args__ = (UniqueConstraint("source_journal_entry_id", name="uq_deadline_source_journal_entry_id"),)
@@ -536,7 +539,7 @@ class Deadline(TimestampMixin, db.Model):
     source_journal_entry: Mapped[JournalEntry | None] = relationship(back_populates="deadline_link")
 
 
-class UpcomingEvent(TimestampMixin, db.Model):
+class UpcomingEvent(Owned, TimestampMixin, db.Model):
     """A date-bound event that naturally moves to Past after its event date."""
 
     __table_args__ = (UniqueConstraint("source_journal_entry_id", name="uq_upcoming_event_source_journal_entry_id"),)

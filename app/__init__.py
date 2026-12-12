@@ -34,6 +34,8 @@ def create_app(test_config=None):
     Path(app.instance_path).mkdir(parents=True, exist_ok=True)
     db.init_app(app)
     migrate.init_app(app, db)
+    from .auth import init_auth
+    init_auth(app)
     csrf.init_app(app)
 
     from .backup import create_scheduled_backups

@@ -298,8 +298,8 @@ class UniversalSearchService:
         return list(unique.values())[:RESULT_LIMIT], unavailable
 
     def scope_statement(self, statement, source):
-        """Central hook for future owner filtering; never client-selected tables."""
-        return statement
+        from .ownership import owner_id, visible
+        return statement.where(visible(source.model.__table__, owner_id()))
 
     def _adapter(self):
         if db.engine.dialect.name == "sqlite":

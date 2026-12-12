@@ -348,9 +348,15 @@ def test_additive_migration_preserves_raw_strength_and_matches_models(tmp_path):
             conn.execute(text("INSERT INTO workout_session (id,workout_date,started_at,created_at,updated_at) VALUES (1,'2026-09-01','2026-09-01 09:00:00','2026-09-01','2026-09-01')"))
             conn.execute(text("INSERT INTO workout_exercise (id,workout_session_id,exercise_id,sort_order,created_at,updated_at) VALUES (1,1,1,3,'2026-09-01','2026-09-01')"))
             conn.execute(text("INSERT INTO exercise_set (id,workout_exercise_id,set_number,weight_kg,reps,created_at,updated_at) VALUES (1,1,1,22.55,7,'2026-09-01','2026-09-01')"))
+        with db.engine.connect() as conn:
+            original_columns = {
+                name: [column["name"] for column in db.inspect(conn).get_columns(name)]
+                for name in ("workout_session", "workout_exercise", "exercise_set")
+            }
         def raw():
             with db.engine.connect() as conn:
-                    return {name:conn.execute(text(f"SELECT {'id,workout_exercise_id,set_number,weight_kg,reps,created_at,updated_at' if name == 'exercise_set' else '*'} FROM {name}")).all() for name in ['workout_session','workout_exercise','exercise_set']}
+                return {name: conn.execute(text(f"SELECT {','.join(columns)} FROM {name}")).all()
+                        for name, columns in original_columns.items()}
         before=raw()
         upgrade(directory=migrations,revision='head')
         assert raw()==before

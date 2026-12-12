@@ -196,7 +196,9 @@ def health():
 @automations_bp.get("/usage")
 def usage():
     service = UsageService(current_app)
-    return render_template("automations/usage.html", automation_page="usage", usage=service.local_usage(), counts=service.database_counts())
+    local = current_app.config["JC_AUTH_MODE"] == "trusted_local"
+    return render_template("automations/usage.html", automation_page="usage",
+                           usage=service.local_usage() if local else None, counts=service.database_counts())
 
 
 @automations_bp.get("/trackers")
