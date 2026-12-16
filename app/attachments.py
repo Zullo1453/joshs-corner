@@ -176,7 +176,7 @@ def _process_image(raw: bytes, limit=MAX_INPUT_BYTES, declared_type=None) -> tup
             return output.getvalue(), mime, extension, image.width, image.height
     except ImageValidationError:
         raise
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as error:
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError, ValueError) as error:
         raise ImageValidationError("The uploaded file is not a valid PNG, JPEG, or WebP image.") from error
 
 

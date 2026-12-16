@@ -50,7 +50,12 @@ def upload(client, file=None):
 
 
 def test_cloud_upload_validation_and_no_storage_write(client, memory):
-    for file in ((image_bytes(), "odd.webp", "image/webp"),
+    corrupt_png = bytearray(image_bytes(mode="RGBA").getvalue())
+    idat = corrupt_png.index(b"IDAT")
+    checksum = idat + 4 + int.from_bytes(corrupt_png[idat - 4:idat], "big")
+    corrupt_png[checksum] ^= 1
+    for file in ((BytesIO(corrupt_png), "bad-checksum.png", "image/png"),
+                 (image_bytes(), "odd.webp", "image/webp"),
                  (BytesIO(b"broken"), "fake.png", "image/png"),
                  (BytesIO(b"x" * (MAX_CLOUD_IMAGE + 1)), "big.png", "image/png")):
         response = upload(client, file)

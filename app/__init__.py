@@ -31,7 +31,9 @@ def create_app(test_config=None):
     )
 
     app.config["RUNTIME_PATHS"] = paths
-    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
+    cache_dir = app.config.get("SERVER_EPHEMERAL_CACHE_DIR")
+    if cache_dir is None:
+        Path(app.instance_path).mkdir(parents=True, exist_ok=True)
     db.init_app(app)
     migrate.init_app(app, db)
     from .auth import init_auth
@@ -54,10 +56,10 @@ def create_app(test_config=None):
     from .figure_of_day import FigureOfDayService
 
     app.extensions["on_this_day"] = app.config.get("ON_THIS_DAY_SERVICE") or OnThisDayService(
-        paths.on_this_day_cache
+        cache_dir / paths.on_this_day_cache.name if cache_dir else paths.on_this_day_cache
     )
     app.extensions["figure_of_day"] = app.config.get("FIGURE_OF_DAY_SERVICE") or FigureOfDayService(
-        paths.figure_of_day_cache
+        cache_dir / paths.figure_of_day_cache.name if cache_dir else paths.figure_of_day_cache
     )
 
     @app.template_filter("local_saved_time")

@@ -25,5 +25,8 @@ backups/**/*.zip
 local_config.py
 
 .env
+.env.*
+!.env.example
+.vercel/
 .idea/
 .vscode/
