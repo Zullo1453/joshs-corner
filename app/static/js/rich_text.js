@@ -29,6 +29,7 @@
     const sizeClasses = ["image-size-small", "image-size-medium", "image-size-large", "image-size-full"];
     const alignClasses = ["image-align-left", "image-align-center", "image-align-right"];
     let selectedImage = null, rememberedRange = null;
+    const uploadedDrafts = new Set();
     if (!token.value) token.value = newToken();
     const sync = () => { input.value = empty(body.innerHTML) ? "" : body.innerHTML; };
     const announce = (text, error = false) => { message.textContent = text; message.classList.toggle("error", error); };
@@ -66,12 +67,20 @@
     };
     const upload = async (image) => {
       if (!image) return;
+      const limit = Number(document.querySelector('meta[name="attachment-max-bytes"]')?.content);
+      if (limit && image.size > limit) {
+        announce(`Images must be ${limit / (1024 * 1024)} MB or smaller.`, true);
+        file.value = "";
+        return;
+      }
       announce("Uploading image…");
       const data = new FormData(); data.append("image", image); data.append("draft_token", token.value);
       try {
         const response = await fetch(root.dataset.uploadUrl || "/attachments/upload", {method: "POST", body: data, credentials: "same-origin", headers: {"X-CSRFToken": csrfToken()}});
-        const result = await response.json();
+        const result = await response.json().catch(() => ({}));
+        if (response.status === 413) throw new Error("This upload is too large. Choose a smaller image.");
         if (!response.ok) throw new Error(result.error || "The image could not be uploaded.");
+        uploadedDrafts.add(String(result.id));
         insertImage(result);
       } catch (error) { announce(error.message || "The image could not be uploaded.", true); }
       finally { file.value = ""; }
@@ -79,7 +88,16 @@
     const removeSelected = async () => {
       if (!selectedImage) { announce("Select an image first.", true); return; }
       const match = selectedImage.getAttribute("src")?.match(/^\/attachments\/(\d+)$/); selectedImage.remove(); selectImage(null); sync(); body.dispatchEvent(new Event("input", {bubbles: true})); announce("Image removed.");
-      if (match) fetch(`/attachments/${match[1]}/delete`, {method: "POST", credentials: "same-origin", headers: {"X-CSRFToken": csrfToken()}}).catch(() => {});
+      const cloudStorage = document.querySelector('meta[name="attachment-storage"]')?.content === "supabase";
+      if (cloudStorage && !uploadedDrafts.has(match?.[1])) {
+        announce("Image removed from the editor. Save the record to keep the change.");
+      } else if (match) {
+        uploadedDrafts.delete(match[1]);
+        const body = cloudStorage ? new URLSearchParams({draft_only: "1", draft_token: token.value}) : undefined;
+        fetch(`/attachments/${match[1]}/delete`, {method: "POST", body, credentials: "same-origin", headers: {"X-CSRFToken": csrfToken()}}).then((response) => {
+          if (!response.ok) throw new Error();
+        }).catch(() => announce("The image was removed from the editor, but storage cleanup could not be confirmed.", true));
+      }
     };
     root.querySelectorAll("[data-rich-command]").forEach((button) => button.addEventListener("click", () => { body.focus(); document.execCommand(button.dataset.richCommand, false, null); sync(); updateQuote(); }));
     root.querySelector("[data-rich-block]")?.addEventListener("change", (event) => { body.focus(); document.execCommand("formatBlock", false, event.target.value); sync(); });

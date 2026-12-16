@@ -36,6 +36,8 @@ def create_app(test_config=None):
     migrate.init_app(app, db)
     from .auth import init_auth
     init_auth(app)
+    from .attachments import init_storage
+    init_storage(app)
     csrf.init_app(app)
 
     from .backup import create_scheduled_backups

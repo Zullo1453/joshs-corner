@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from .attachments import configured_upload_root
 from .backup import MONTHLY_PACKAGE_LIMIT, ROLLING_PACKAGE_LIMIT
 from .extensions import db
-from .models import Checklist, Deadline, Exercise, ExerciseSet, GameJournal, JournalEntry, ListItem, ListTemplate, Note, Project, ReadingItem, Run, RunRoute, Todo, UpcomingEvent, WatchlistItem, WorkoutSession, WorkoutTemplate
+from .models import Attachment, Checklist, Deadline, Exercise, ExerciseSet, GameJournal, JournalEntry, ListItem, ListTemplate, Note, Project, ReadingItem, Run, RunRoute, Todo, UpcomingEvent, WatchlistItem, WorkoutSession, WorkoutTemplate
 
 
 UNITS = ("KB", "MB", "GB")
@@ -78,3 +78,9 @@ class UsageService:
 
     def database_counts(self) -> list[dict]:
         return [{"label": label, "count": db.session.scalar(select(func.count(model.id)))} for label, model in COUNT_MODELS]
+
+    def attachment_usage(self) -> dict:
+        count, size = db.session.execute(select(
+            func.count(Attachment.id), func.coalesce(func.sum(Attachment.file_size), 0)
+        ).where((Attachment.owner_type != "draft") | Attachment.draft_token.is_not(None))).one()
+        return {"count": count, "label": format_bytes(size)}

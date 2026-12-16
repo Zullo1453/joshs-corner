@@ -198,7 +198,9 @@ def usage():
     service = UsageService(current_app)
     local = current_app.config["JC_AUTH_MODE"] == "trusted_local"
     return render_template("automations/usage.html", automation_page="usage",
-                           usage=service.local_usage() if local else None, counts=service.database_counts())
+                           usage=service.local_usage() if local else None,
+                           cloud_uploads=None if local else service.attachment_usage(),
+                           counts=service.database_counts())
 
 
 @automations_bp.get("/trackers")

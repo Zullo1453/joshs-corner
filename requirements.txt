@@ -6,3 +6,5 @@ psycopg[binary]==3.3.5
 Pillow==13.0.0
 pytest==9.2.0
 PyJWT[crypto]==2.15.1
+Werkzeug==3.1.9
+Mako==1.4.3

@@ -92,6 +92,7 @@ def verify(token):
     if str(subject) not in current_app.config["JC_ALLOWED_SUBJECTS"]:
         raise jwt.InvalidTokenError()
     g.verified_subject = subject
+    g.verified_access_token = token
     g.verified_claims = {key: claims[key] for key in ("sub", "role", "aud", "session_id", "aal") if key in claims}
 
 

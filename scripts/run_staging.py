@@ -26,7 +26,8 @@ def main():
             raise SystemExit(f"Set {key} in the private .env")
         os.environ[key] = config[key]
     os.environ.update(DATABASE_URL=uri+"?sslmode=require", JC_AUTH_MODE="supabase", JC_LOOPBACK_HTTP="1",
-                      SUPABASE_URL=f"https://{ref}.supabase.co")
+                      SUPABASE_URL=f"https://{ref}.supabase.co",
+                      ATTACHMENT_STORAGE="supabase", SUPABASE_STORAGE_BUCKET="attachments")
     from app import create_app
     create_app().run(host="127.0.0.1", port=5001, debug=False, use_reloader=False)
 
