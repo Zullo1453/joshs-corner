@@ -87,8 +87,9 @@ and references. Review the per-table counts, confirm the old UUID sees no rows
 and check that the new UUID sees exactly the expected data before accepting the
 restore. Then upload the recovered bytes under the new UUID prefix, keeping
 each basename intact. The integer attachment IDs in rich text remain valid.
-The tested rehearsal remaps the database locally and verifies checksums under
-the new path. Apply no ownership mapping in web requests or startup.
+The tested rehearsal remaps the database locally, preserving modification times,
+and uploads the archived bytes through the private Storage API under the new
+Auth UUID. Apply no ownership mapping in web requests or startup.
 
 ## Rehearsal result
 
@@ -98,9 +99,14 @@ under RLS. Both synthetic sessions matched their Search results before and
 after recovery and passed 15 application page checks each. Two image uploads
 were re-created in private Storage from archived bytes. The app returned both
 recovered images to their owners and denied the other user. The restore also
-passed the old-UUID denial check after a local ownership remap. The remapped
-file path was verified locally. A new same-person production Auth account and
-upload to its changed UUID prefix remain to be verified before production.
+passed the old-UUID denial check after a local ownership remap. A follow-up rehearsal restored the archived fixture into a fresh local
+database and assigned its records to a disposable Supabase Auth identity.
+The supported Auth Admin API retired and recreated the same synthetic email
+with a new UUID. The replacement user reached the original attachment URL,
+its private Storage bytes matched SHA-256, and Search results and RLS counts
+matched. The retired UUID saw no application rows and had no Storage object.
+The other staging user remained isolated. Both disposable accounts, the
+re-uploaded object, and the local restore database were cleaned up.
 
 The staging test rows and images were removed. The staging app and normal
 localhost app continued operating. No schedule or OneDrive sync was enabled.

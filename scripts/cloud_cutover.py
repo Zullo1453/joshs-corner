@@ -73,7 +73,11 @@ def remap_restored_owner(connection, old, new):
         fail("The destination owner already owns records.")
     counts = {}
     for table in tables:
-        result = connection.execute(table.update().where(table.c.user_id == old).values(user_id=new))
+        # An identity change must preserve the original modification times and search ranking.
+        unchanged = {column.name: column for column in table.c if column.onupdate is not None}
+        result = connection.execute(
+            table.update().where(table.c.user_id == old).values(user_id=new, **unchanged)
+        )
         counts[table.name] = result.rowcount
     return counts
 
