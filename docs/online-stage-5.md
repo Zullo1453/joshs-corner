@@ -77,11 +77,11 @@ loading. On the stable domain the first authenticated Hub request took 1.07 s.
 Sample warm requests took 128 ms for Hub, 346 ms for Notes, 368 ms for Search and
 160 ms for an attachment. These are client-side samples.
 
-Git-driven delivery is pending GitHub authorization. Vercel rejected the
-repository connection attempt even though direct CLI deployments succeeded.
-Use the staging project's Git settings to connect `Zullo1453/joshs-corner`.
-Grant the GitHub app access only to that repository. After connecting, verify
-the Preview deployment source and commit SHA before merging.
+Vercel is connected to `Zullo1453/joshs-corner` with `main` as its deployment
+branch. Push feature branches to trigger protected Preview builds. Before
+merging, check that the deployment lists Git as its source and that its branch
+and commit SHA match the push. Open the generated Preview URL to verify the
+application against the synthetic staging backend.
 
 Build and runtime logs for the verified deployment and Preview were screened
 for credential patterns. Vercel Authentication protects the generated URLs
