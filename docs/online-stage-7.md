@@ -2,13 +2,10 @@
 
 ## Approval status
 
-Production provisioning is pending the provider-side authorization check and
-creation of the empty Free project in the Sydney region. The old Supabase
-plugin was disconnected locally. Verify the previous organization-wide grant
-is absent in Supabase OAuth Apps before creating the project. Project creation
-requires a dashboard owner action because a grant to an existing project
-cannot create another project. Record the production project reference only
-after the owner has created it.
+Josh created the dedicated production Supabase project and confirmed revocation
+of the prior organization-wide OAuth grant. Read-only verification with a
+production-project-scoped credential and approval for hosted changes are
+pending. The old Supabase plugin was disconnected locally.
 
 For automated inspection, prefer an official static OAuth app that permits
 project selection. On the consent screen select only the production project.
@@ -33,9 +30,9 @@ not use static scoped grants.
   host, port, TLS and restricted role before app initialization. Test absent
   settings, swapped project references, wrong identities and localhost
   fallback. Verify the project-specific backup target before capturing data.
-- The current Vercel entrypoint, DB request search path, ownership migration
-  and backup helper are staging-specific. Adapt and test these together
-  against an explicit production target before applying migrations or hosting.
+- The Vercel entrypoint and DB request search path now distinguish production
+  from staging. Adapt and test the migration guard and backup helper against
+  the explicit production target before applying migrations or hosting.
   Keep migration credentials out of Vercel and run Alembic once from the
   trusted administrator client. Check 33 RLS-enabled application tables, head
   d63fd82b501a, constraints, indexes and sequences.
@@ -121,3 +118,43 @@ environment authoritative. Never resume both writers.
 
 Production approval requires actual production verification. A staging
 rehearsal and local baseline alone do not satisfy the approval gate.
+
+## Production connection checkpoint
+
+The dedicated Supabase project reference is zaawxeowdnpcjvdfkviy. The owner
+confirmed revocation of the old organization-wide OAuth authorization. Verify
+the new scoped credential with read-only project metadata before using it for
+production work. Use a short-lived token limited to this project with Project
+settings set to Read only. Keep it in the ignored local file under
+backups/stage7/.env.production-access. Do not use interactive CLI login to
+obtain a broad token.
+
+Production startup requires the approved Vercel project ID to match Vercel's
+system project ID and the Vercel environment to be Production. It accepts only
+the production Supabase origin, the production publishable key fingerprint,
+one canonical Auth UUID, and a restricted jc_request transaction-pooler URI
+for this Supabase project. The pooler connection verifies TLS and uses the
+host trust store. Confirm that the deployed libpq supports sslrootcert=system.
+If the public key rotates, update its pinned fingerprint and verify the
+replacement on Preview or locally before activating it in production.
+The staging Vercel project still uses the staging Supabase project and tests.
+Production app startup uses a separate private PostgreSQL schema. The existing
+Alembic ownership migration still needs to admit that schema before an
+approved production migration can run.
+
+The next hosted approval covers only the following changes.
+
+- In Supabase, disable the Data API and automatic grants where supported.
+  Create the private joshs_corner_production schema, apply the existing
+  migration chain through d63fd82b501a after testing it in isolation, and
+  provision a restricted jc_request login for the transaction pooler.
+- Create an empty private attachments bucket with owner-scoped Storage policies,
+  PNG and WebP MIME allowances, and the 3 MiB limit.
+- Disable public signup and anonymous Auth. After confirming the intended
+  email privately, provision the sole owner through Supabase Auth.
+- Create a separate Free/Hobby Vercel production project and link the existing
+  repository. Set the approved production project ID, independent Flask secret,
+  restricted database URL, Supabase origin, publishable key, bucket, and single
+  allowed subject. Apply only on its Production target. Keep feature testing
+  on the existing staging project's protected previews. Test the empty
+  production app and run the empty backup readiness check.

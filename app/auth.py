@@ -180,6 +180,9 @@ def init_auth(app):
         raise ValueError("Unsafe authentication mode")
     app.config["JC_AUTH_MODE"] = mode
     if mode == "supabase":
+        schema = app.config.get("JC_DATABASE_SCHEMA", "joshs_corner_stage2b")
+        if schema not in {"joshs_corner_stage2b", "joshs_corner_production"}:
+            raise ValueError("Unsafe application schema")
         for key in ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "JC_ALLOWED_SUBJECTS"):
             app.config.setdefault(key, os.getenv(key, ""))
         dev_http = os.getenv("JC_LOOPBACK_HTTP") == "1" and not hosted
@@ -217,7 +220,7 @@ def init_auth(app):
             connection.execute(text("SELECT set_config('request.jwt.claims', :claims, true)"),
                                {"claims": json.dumps(g.verified_claims)})
             connection.exec_driver_sql("SET LOCAL ROLE authenticated")
-            connection.exec_driver_sql("SET LOCAL search_path TO joshs_corner_stage2b")
+            connection.exec_driver_sql(f"SET LOCAL search_path TO {schema}")
     app.register_blueprint(auth)
     app.before_request(gate)
     app.after_request(cookies)
