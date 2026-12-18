@@ -9,6 +9,7 @@ from app.extensions import db
 
 @pytest.fixture
 def production(monkeypatch):
+    monkeypatch.setattr(wsgi, "PRODUCTION_VERCEL_PROJECT", "prj_fixture_production")
     key = "sb_publishable_test-only"
     monkeypatch.setattr(wsgi, "PRODUCTION_KEY_SHA256", hashlib.sha256(key.encode()).hexdigest())
     return {

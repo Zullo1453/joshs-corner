@@ -83,7 +83,7 @@ def source_dsn(value, *, production=False):
         fail("A TLS connection is required.")
     if production:
         parts["sslmode"] = "verify-full"
-        parts["sslrootcert"] = "system"
+        parts["sslrootcert"] = str(Path(__file__).resolve().parents[1] / "app/data/supabase-production-ca.crt")
     parts.setdefault("connect_timeout", "10")
     return conninfo.make_conninfo(**parts)
 

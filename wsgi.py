@@ -20,6 +20,7 @@ PRODUCTION_REF = "zaawxeowdnpcjvdfkviy"
 PRODUCTION_ORIGIN = f"https://{PRODUCTION_REF}.supabase.co"
 # Publishable keys are opaque. Bind the supplied public key to this project
 # rather than accepting a staging key with the same prefix.
+PRODUCTION_VERCEL_PROJECT = "prj_ECR2meh8I2qeIcO6efge7vNQYB5G"
 PRODUCTION_KEY_SHA256 = "8b74f0007deb291db7d86c4527de5ef7c062853ba3e5cf6bec216e6851346b80"
 
 
@@ -50,7 +51,7 @@ def cloud_config(env, *, production):
     key = env.get("SUPABASE_PUBLISHABLE_KEY", "")
     if production:
         project_id = env.get("VERCEL_PROJECT_ID", "")
-        if (not project_id.startswith("prj_") or project_id == STAGING_VERCEL_PROJECT
+        if (project_id != PRODUCTION_VERCEL_PROJECT
                 or project_id != env.get("JC_PRODUCTION_VERCEL_PROJECT_ID")
                 or env.get("VERCEL_ENV") != "production"
                 or hashlib.sha256(key.encode()).hexdigest() != PRODUCTION_KEY_SHA256):
@@ -60,6 +61,10 @@ def cloud_config(env, *, production):
             and key.startswith("sb_publishable_")
             and env.get("SUPABASE_STORAGE_BUCKET") == "attachments"):
         raise RuntimeError(f"Incomplete or unsafe {environment} configuration.")
+    if production:
+        from sqlalchemy.engine import make_url
+        ca = Path(__file__).resolve().parent / "app/data/supabase-production-ca.crt"
+        uri = make_url(uri).update_query_dict({"sslrootcert": str(ca)}).render_as_string(hide_password=False)
     return {
         "SQLALCHEMY_DATABASE_URI": uri,
         "SECRET_KEY": secret,
