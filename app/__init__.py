@@ -12,6 +12,8 @@ def create_app(test_config=None):
     app = Flask(__name__, instance_relative_config=True)
     paths = RuntimePaths.for_project(Path(app.root_path).parent)
     database_uri = configured_database_uri(app.instance_path)
+    if test_config is None and (Path(app.instance_path) / "cloud-cutover-frozen").exists():
+        raise RuntimeError("Local Josh's Corner is frozen after cloud cutover. Use the online app.")
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("FLASK_SECRET_KEY", "local-development-only"),
         SQLALCHEMY_DATABASE_URI=database_uri,

@@ -166,7 +166,8 @@ def validate(root, pg_restore="pg_restore"):
     m = json.loads(manifest_path.read_text("utf-8"))
     target = (m["project"], m["environment"], m["schema"])
     if (m["format"] != FORMAT or target not in {
-            (PROJECT, "staging", SCHEMA), (PRODUCTION_PROJECT, "production-readiness", PRODUCTION_SCHEMA)}
+            (PROJECT, "staging", SCHEMA), (PRODUCTION_PROJECT, "production-readiness", PRODUCTION_SCHEMA),
+            (PRODUCTION_PROJECT, "production", PRODUCTION_SCHEMA)}
             or (target[1] == "production-readiness" and (m["object_count"] or any(
                 count for name, count in m["table_counts"].items() if name != "alembic_version")))
             or m["bucket"] != BUCKET or m["validation"] != "passed"
@@ -212,7 +213,9 @@ def file_metadata(path):
     return {"size": path.stat().st_size, "sha256": _checksum(path)}
 
 
-def capture(root, dsn, git_commit, tokens, publishable_key, pg_dump="pg_dump", pg_restore="pg_restore", *, production=False):
+def capture(root, dsn, git_commit, tokens, publishable_key, pg_dump="pg_dump", pg_restore="pg_restore", *, production=False, readiness=True):
+    if not production and not readiness:
+        fail("Select the production backup target explicitly.")
     schema = PRODUCTION_SCHEMA if production else SCHEMA
     project = PRODUCTION_PROJECT if production else PROJECT
     if not re.fullmatch(r"[a-f0-9]{40}", git_commit):
@@ -232,7 +235,7 @@ def capture(root, dsn, git_commit, tokens, publishable_key, pg_dump="pg_dump", p
             revision, counts = catalog(conn, schema)
             inventory = storage_inventory(conn)
             attachments = attachment_inventory(conn, schema)
-            if production and (inventory or any(count for name, count in counts.items() if name != "alembic_version")):
+            if production and readiness and (inventory or any(count for name, count in counts.items() if name != "alembic_version")):
                 fail("Production readiness capture requires an empty application schema and bucket.")
             reconcile(attachments, inventory)
             command(pg_dump, "--format=custom", f"--schema={schema}", f"--snapshot={snapshot}",
@@ -248,7 +251,7 @@ def capture(root, dsn, git_commit, tokens, publishable_key, pg_dump="pg_dump", p
             if inventory != storage_inventory(conn) or attachments != attachment_inventory(conn, schema):
                 fail("Attachments changed during capture. Retry when Storage is quiet.")
         manifest = {
-            "format": FORMAT, "project": project, "environment": "production-readiness" if production else "staging", "schema": schema,
+            "format": FORMAT, "project": project, "environment": ("production-readiness" if readiness else "production") if production else "staging", "schema": schema,
             "bucket": BUCKET, "created_at": now.isoformat(), "git_commit": git_commit,
             "revision": revision, "table_counts": counts, "dump": file_metadata(dump),
             "object_count": len(objects), "object_bytes": sum(o["size"] for o in objects),
