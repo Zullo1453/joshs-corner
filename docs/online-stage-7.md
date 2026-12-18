@@ -166,3 +166,49 @@ Use the private production-admin configuration under backups/stage7. The project
 metadata token stays read-only; dashboard settings changes can be performed by
 the owner. The production admin connection is validated against the exact project
 reference. The readiness capture command requires an empty database and bucket.
+
+## Hosted production verification
+
+Production project zaawxeowdnpcjvdfkviy uses PostgreSQL 17.12 in Sydney.
+The owner confirmed revocation of the broad OAuth grant. The new scoped
+metadata token returned 200 for production and 403 for staging.
+The restricted transaction-pooler login uses the provider CA and full TLS
+verification. The public CA is bundled in the application. Regenerate the
+configuration and repeat the verification if the provider rotates its CA.
+The project has revision d63fd82b501a, 33 empty application tables, 33 RLS
+policies, validated constraints and a private empty attachments bucket.
+Public signup and anonymous sign-in are disabled. The Data API returned
+503 to the administrator request after it was disabled.
+
+The sole confirmed production owner UUID is recorded in the private ignored
+production-owner.json. The owner signed in and out and refresh rotation
+passed. Keep the unique owner password in a password manager. Application
+MFA is deferred for now; provider MFA and recovery settings still need
+owner confirmation. Temporary foreign Auth identity access, invalid JWT,
+CSRF failure, reciprocal RLS note read/update/delete and anonymous denial
+passed. The synthetic RLS fixtures were rolled back and the temporary
+identity was removed. The production owner and empty bucket were verified
+afterward.
+
+The separate Vercel Hobby project joshs-corner uses Python 3.12 in syd1,
+with the repository Zullo1453/joshs-corner and main as production branch.
+The generated URL https://joshs-corner.vercel.app passed sign-in, Hub,
+Notes, Journal, To-Dos, Lists, Exercise, Intelligence, empty Search and
+missing attachment checks. Mobile checks at 320, 375, 390 and 430 px passed
+for representative pages and navigation. Sampled build/runtime logs passed
+secret checks. Production-only variables exclude the administrator key.
+The protected staging Preview also passed.
+
+The production readiness archive was validated locally and excluded from
+normal retention. The DB administrator credential and temporary Auth admin
+key are in ignored local files. Revoke the latter after production tests,
+using its label in the API Keys dashboard, and clear the temporary value.
+Rotate the scoped metadata token through Access Tokens and the request role
+password through a controlled database and Vercel environment update.
+The Stage 6 temporary secret also requires provider-side revocation by its
+label before clearing the helper file. No credentials are committed.
+
+The final local regression passed 481 tests. Local SQLite remains
+authoritative. Before Stage 8 obtain explicit approval and repeat the
+private migration baseline. No real data migration or local-use freeze
+has occurred.
