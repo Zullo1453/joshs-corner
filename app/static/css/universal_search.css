@@ -35,7 +35,7 @@
 .search-result__snippet { color:#c9c2d2; font-size:14px; line-height:1.5; }
 html.search-open, html.search-open body { overflow:hidden !important; }
 @media (max-width:700px) {
-  .application-nav:not(.is-open) .application-nav__search { display:none; }
+  body:not(.home-page) .application-nav:not(.is-open) .application-nav__search { display:none; }
   .search-dialog { width:calc(100vw - 16px); margin:8px auto; max-height:calc(100dvh - 16px); border-radius:13px; }
   .search-dialog__header { padding:12px 14px 10px; }
   .search-dialog__header h2 { font-size:16px; }

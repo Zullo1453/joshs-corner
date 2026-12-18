@@ -6,6 +6,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const close = ({ restoreFocus = false } = {}) => {
     if (!navigation.classList.contains("is-open")) return;
     navigation.classList.remove("is-open");
+    const account = navigation.querySelector("[data-nav-account]");
+    if (account) account.open = false;
     toggle.setAttribute("aria-expanded", "false");
     toggle.setAttribute("aria-label", "Open main navigation");
     document.documentElement.classList.remove("navigation-open");
@@ -17,6 +19,8 @@ document.addEventListener("DOMContentLoaded", () => {
     toggle.setAttribute("aria-expanded", "true");
     toggle.setAttribute("aria-label", "Close main navigation");
     document.documentElement.classList.add("navigation-open");
+    const closeButton = navigation.querySelector("[data-nav-close]");
+    if (closeButton && closeButton.getClientRects().length) closeButton.focus();
   };
 
   toggle.addEventListener("click", () => navigation.classList.contains("is-open") ? close() : open());

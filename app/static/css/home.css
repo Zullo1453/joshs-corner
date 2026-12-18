@@ -382,3 +382,26 @@
     min-height: 145px;
   }
 }
+
+@media (max-width: 700px) {
+  .home-page .stage {
+    margin-left: var(--hub-rail-width);
+    padding: 1.5rem 12px 2rem;
+    min-width: 0;
+    gap: 1rem;
+  }
+  .home-page .header-block,
+  .home-page .top-dashboard,
+  .home-page .home-panels,
+  .home-page .thought-dashboard,
+  .home-page .thought-block,
+  .home-page .deadlines-block { width: 100%; min-width: 0; }
+  .home-page .header-block h1 { font-size: clamp(1.65rem, 6vw, 2.35rem); letter-spacing: 0; }
+  .home-page .tile-grid { gap: 1rem; }
+  .home-page .tile { min-height: 112px; padding: 1rem .5rem; }
+  .home-page .tile-title { font-size: 1.25rem; }
+  .home-page .home-deadlines-header,
+  .home-page .home-upcoming-header { flex-wrap: wrap; gap: .4rem; }
+  .home-page .home-deadline-row { gap: .4rem; }
+  .home-page .bottom-zone { margin-top: 0; }
+}

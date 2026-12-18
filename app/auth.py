@@ -4,6 +4,7 @@ import os
 import re
 from ipaddress import ip_address
 from time import time
+from datetime import timedelta
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from urllib.parse import urlsplit
@@ -16,7 +17,7 @@ from sqlalchemy import event, text
 from .extensions import db
 
 auth = Blueprint("auth", __name__)
-COOKIE_AGE = 365 * 86400
+SESSION_AGE = 24 * 3600
 ISSUED_AT_SKEW = 15
 
 
@@ -100,15 +101,36 @@ def cookie_name(kind):
     return ("__Host-" if current_app.config["SESSION_COOKIE_SECURE"] else "") + "jc-" + kind
 
 
-def establish(result):
+def establish(result, *, login=False):
     if not result or not all(isinstance(result.get(k), str) and result[k] for k in ("access_token", "refresh_token")):
         return False
     try:
         verify(result["access_token"])
     except jwt.PyJWTError:
         return False
+    if login:
+        session.clear()
+        session.permanent = True
+        session["auth_deadline"] = int(time()) + SESSION_AGE
+        session["auth_session_id"] = g.verified_claims["session_id"]
+        session["auth_subject"] = str(g.verified_subject)
+    elif not matches_session():
+        return False
     g.auth_tokens = (result["access_token"], result["refresh_token"])
     return True
+
+
+def remaining_session():
+    deadline = session.get("auth_deadline")
+    if type(deadline) is not int or not session.get("auth_session_id") or not session.get("auth_subject"):
+        return 0
+    return max(0, min(SESSION_AGE, int(deadline - time())))
+
+
+def matches_session():
+    return (remaining_session() > 0
+            and session["auth_session_id"] == g.verified_claims["session_id"]
+            and session["auth_subject"] == str(g.verified_subject))
 
 
 @auth.route("/login", methods=["GET", "POST"])
@@ -118,8 +140,7 @@ def login():
     error = None
     if request.method == "POST":
         result = provider("token?grant_type=password", {"email": request.form.get("email", ""), "password": request.form.get("password", "")})
-        if establish(result):
-            session.clear()
+        if establish(result, login=True):
             return redirect(url_for("home.index"), 303)
         error = "Unable to sign in with those details."
     return render_template("auth/login.html", error=error), 401 if error else 200
@@ -145,14 +166,17 @@ def gate():
         abort(403)
     if request.endpoint in {"static", "auth.login", "release"}:
         return
-    try:
-        verify(request.cookies.get(cookie_name("access")))
-        return
-    except (jwt.ExpiredSignatureError, jwt.InvalidTokenError, jwt.PyJWKClientError):
-        pass
-    refresh = request.cookies.get(cookie_name("refresh"))
-    if refresh and establish(provider("token?grant_type=refresh_token", {"refresh_token": refresh})):
-        return
+    if remaining_session():
+        try:
+            verify(request.cookies.get(cookie_name("access")))
+            if matches_session():
+                return
+        except (jwt.ExpiredSignatureError, jwt.InvalidTokenError, jwt.PyJWKClientError):
+            pass
+        refresh = request.cookies.get(cookie_name("refresh"))
+        if refresh and establish(provider("token?grant_type=refresh_token", {"refresh_token": refresh})):
+            return
+    session.clear()
     g.auth_tokens = ()
     if request.method not in ("GET", "HEAD") or request.is_json or request.accept_mimetypes.best == "application/json":
         return jsonify(error="Sign in required"), 401
@@ -165,7 +189,7 @@ def cookies(response):
         if hasattr(g, "auth_tokens"):
             for index,kind in enumerate(("access", "refresh")):
                 value = g.auth_tokens[index] if g.auth_tokens else ""
-                response.set_cookie(cookie_name(kind), value, max_age=COOKIE_AGE if value else 0,
+                response.set_cookie(cookie_name(kind), value, max_age=remaining_session() if value else 0,
                                     secure=current_app.config["SESSION_COOKIE_SECURE"], httponly=True, samesite="Lax", path="/")
     return response
 
@@ -187,7 +211,9 @@ def init_auth(app):
             app.config.setdefault(key, os.getenv(key, ""))
         dev_http = os.getenv("JC_LOOPBACK_HTTP") == "1" and not hosted
         app.config.update(JC_LOOPBACK_HTTP=dev_http, SESSION_COOKIE_SECURE=not dev_http,
-                          SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+                          SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                          PERMANENT_SESSION_LIFETIME=timedelta(seconds=SESSION_AGE),
+                          SESSION_REFRESH_EACH_REQUEST=False)
         app.config["JC_ALLOWED_SUBJECTS"] = set(app.config["JC_ALLOWED_SUBJECTS"].split(","))
         issuer = app.config["SUPABASE_URL"]
         if issuer and not re.fullmatch(r"https://[a-z0-9]{20}\.supabase\.co", issuer):

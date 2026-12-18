@@ -14,6 +14,7 @@ from app import auth
 @pytest.fixture
 def online(monkeypatch):
     user = uuid4()
+    session_id = str(uuid4())
     key = ec.generate_private_key(ec.SECP256R1())
     origin = "https://" + "z" * 20 + ".supabase.co"
     app = create_app(dict(TESTING=True, SQLALCHEMY_DATABASE_URI="postgresql+psycopg://jc_request@localhost/test",
@@ -25,7 +26,7 @@ def online(monkeypatch):
     def token(**changes):
         now = datetime.now(timezone.utc)
         claims = dict(sub=str(user), role="authenticated", aud="authenticated", iss=origin+"/auth/v1",
-                      exp=now+timedelta(minutes=10), iat=now, session_id=str(uuid4()), is_anonymous=False)
+                      exp=now+timedelta(minutes=10), iat=now, session_id=session_id, is_anonymous=False)
         return jwt.encode(dict(claims, **changes),key,algorithm="ES256")
     return app, token
 
@@ -89,6 +90,72 @@ def test_login_refresh_logout_and_csrf(online,monkeypatch):
     assert calls[-1]=="logout?scope=local"
     assert client.get_cookie("__Host-jc-refresh") is None
     assert client.get("/lists/",base_url=origin).status_code==302
+
+
+def test_daily_session_deadline_cannot_slide_or_be_reused(online, monkeypatch):
+    import re
+    app, make_token = online
+    now = auth.time()
+    clock = [now]
+    monkeypatch.setattr(auth, "time", lambda: clock[0])
+    calls = []
+
+    def provider(path, payload, bearer=None):
+        calls.append(path)
+        expiry = datetime.fromtimestamp(clock[0] + 600, timezone.utc)
+        return {"access_token": make_token(exp=expiry), "refresh_token": "synthetic-refresh"}
+
+    monkeypatch.setattr(auth, "provider", provider)
+    client = app.test_client()
+    origin = "https://localhost"
+    csrf = re.search(rb'name="csrf_token" value="([^"]+)"', client.get("/login", base_url=origin).data)[1].decode()
+    assert client.post("/login", data={"csrf_token": csrf}, base_url=origin,
+                       headers={"Referer": origin + "/login"}).status_code == 303
+    with client.session_transaction(base_url=origin) as saved:
+        deadline = saved["auth_deadline"]
+        assert saved.permanent and deadline == int(now) + 86400
+
+    clock[0] = now + 23 * 3600
+    client.delete_cookie("__Host-jc-access")
+    refreshed = client.get("/missing", base_url=origin)
+    assert refreshed.status_code == 404
+    assert calls[-1] == "token?grant_type=refresh_token"
+    assert 3598 <= client.get_cookie("__Host-jc-refresh").max_age <= 3600
+    with client.session_transaction(base_url=origin) as saved:
+        assert saved["auth_deadline"] == deadline
+
+    clock[0] = now + 86400
+    client.set_cookie("__Host-jc-access", make_token(exp=datetime.fromtimestamp(clock[0] + 600, timezone.utc)), secure=True)
+    call_count = len(calls)
+    assert client.get("/missing", base_url=origin).location == "/login"
+    assert len(calls) == call_count
+    assert client.get_cookie("__Host-jc-access") is None
+    assert client.get_cookie("__Host-jc-refresh") is None
+
+
+def test_tokens_without_original_login_or_from_another_session_are_denied(online, monkeypatch):
+    import re
+    app, make_token = online
+    client = app.test_client()
+    origin = "https://localhost"
+    calls = []
+
+    def provider(path, payload, bearer=None):
+        calls.append(path)
+        return {"access_token": make_token(), "refresh_token": "synthetic-refresh"}
+
+    monkeypatch.setattr(auth, "provider", provider)
+    client.set_cookie("__Host-jc-access", make_token(), secure=True)
+    client.set_cookie("__Host-jc-refresh", "synthetic-refresh", secure=True)
+    assert client.get("/missing", base_url=origin).location == "/login"
+    assert not calls
+    csrf = re.search(rb'name="csrf_token" value="([^"]+)"', client.get("/login", base_url=origin).data)[1].decode()
+    assert client.post("/login", data={"csrf_token": csrf}, base_url=origin,
+                       headers={"Referer": origin + "/login"}).status_code == 303
+    other = make_token(session_id=str(uuid4()))
+    client.set_cookie("__Host-jc-access", other, secure=True)
+    monkeypatch.setattr(auth, "provider", lambda *args: {"access_token": other, "refresh_token": "other"})
+    assert client.get("/missing", base_url=origin).location == "/login"
 
 
 def test_trusted_local_requires_loopback_peer_and_host(client):
