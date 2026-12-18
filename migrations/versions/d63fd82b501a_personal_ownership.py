@@ -77,8 +77,8 @@ def upgrade():
             batch.create_unique_constraint(new,["user_id",*cols])
     if pg:
         schema = op.get_bind().scalar(sa.text("SELECT current_schema()"))
-        if schema not in {"joshs_corner_stage2b","joshs_corner_stage3_rehearsal"}:
-            raise RuntimeError("Ownership migration requires a private staging schema")
+        if schema not in {"joshs_corner_stage2b", "joshs_corner_stage3_rehearsal", "joshs_corner_production"}:
+            raise RuntimeError("Ownership migration requires an approved private application schema")
         op.execute(f"GRANT USAGE ON SCHEMA {schema} TO authenticated")
         op.execute("GRANT SELECT ON alembic_version TO authenticated")
         for table in ROOTS + list(PARENTS):

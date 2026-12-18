@@ -3,9 +3,10 @@
 ## Approval status
 
 Josh created the dedicated production Supabase project and confirmed revocation
-of the prior organization-wide OAuth grant. Read-only verification with a
-production-project-scoped credential and approval for hosted changes are
-pending. The old Supabase plugin was disconnected locally.
+of the prior organization-wide OAuth grant. Read-only scoped access was verified: production metadata returned HTTP 200
+and staging returned HTTP 403. Josh approved the listed hosted changes after
+local rehearsals. Private administrator settings and the Auth/Data API settings
+are pending. The old Supabase plugin was disconnected locally.
 
 For automated inspection, prefer an official static OAuth app that permits
 project selection. On the consent screen select only the production project.
@@ -138,9 +139,11 @@ host trust store. Confirm that the deployed libpq supports sslrootcert=system.
 If the public key rotates, update its pinned fingerprint and verify the
 replacement on Preview or locally before activating it in production.
 The staging Vercel project still uses the staging Supabase project and tests.
-Production app startup uses a separate private PostgreSQL schema. The existing
-Alembic ownership migration still needs to admit that schema before an
-approved production migration can run.
+Production app startup uses a separate private PostgreSQL schema. The existing Alembic chain was rehearsed into this schema on disposable local
+PostgreSQL: revision d63fd82b501a, all 33 tables and RLS policies, zero rows,
+and validated constraints. An empty production-readiness archive was generated
+and validated locally. Production-readiness packages are intentionally excluded
+from the ordinary rolling/monthly archive set.
 
 The next hosted approval covers only the following changes.
 
@@ -158,3 +161,8 @@ The next hosted approval covers only the following changes.
   allowed subject. Apply only on its Production target. Keep feature testing
   on the existing staging project's protected previews. Test the empty
   production app and run the empty backup readiness check.
+
+Use the private production-admin configuration under backups/stage7. The project
+metadata token stays read-only; dashboard settings changes can be performed by
+the owner. The production admin connection is validated against the exact project
+reference. The readiness capture command requires an empty database and bucket.

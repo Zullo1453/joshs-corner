@@ -94,3 +94,28 @@ def test_remapped_storage_key_keeps_filename(tmp_path, monkeypatch):
 def test_reconcile_rejects_missing_objects():
     with pytest.raises(ValueError, match="differ"):
         backup.reconcile([("owner", "name", "image/png", 5, None, "note")], [])
+
+@pytest.mark.parametrize("target", [backup.PROJECT, "not-the-production-ref"])
+def test_production_backup_rejects_other_projects(target):
+    with pytest.raises(backup.BackupError):
+        backup.source_dsn(
+            f"postgresql://postgres.{target}:fixture@aws-0.pooler.supabase.com:5432/postgres",
+            production=True,
+        )
+
+
+def test_production_backup_rejects_hostaddr_override():
+    with pytest.raises(backup.BackupError):
+        backup.source_dsn(
+            f"postgresql://postgres.{backup.PRODUCTION_PROJECT}:fixture@aws-0.pooler.supabase.com:5432/postgres?hostaddr=127.0.0.1",
+            production=True,
+        )
+
+
+def test_readiness_package_cannot_contain_application_records(tmp_path, monkeypatch):
+    manifest, _ = package(tmp_path, monkeypatch)
+    manifest.update(project=backup.PRODUCTION_PROJECT, schema=backup.PRODUCTION_SCHEMA,
+                    environment="production-readiness")
+    write_manifest(tmp_path, manifest)
+    with pytest.raises(backup.BackupError, match="Invalid backup metadata"):
+        backup.validate(tmp_path)

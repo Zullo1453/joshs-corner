@@ -26,6 +26,8 @@ from urllib.request import Request, build_opener
 
 PROJECT = "chgcxieqrldwyicunxjv"
 SCHEMA = "joshs_corner_stage2b"
+PRODUCTION_PROJECT = "zaawxeowdnpcjvdfkviy"
+PRODUCTION_SCHEMA = "joshs_corner_production"
 BUCKET = "attachments"
 DUMP = "database/application.dump"
 FORMAT = 1
@@ -63,19 +65,25 @@ def pg_environment(dsn):
     return env
 
 
-def source_dsn(value):
+def source_dsn(value, *, production=False):
+    project = PRODUCTION_PROJECT if production else PROJECT
     parts = conninfo.conninfo_to_dict(value.replace("postgresql+psycopg://", "postgresql://", 1))
+    if set(parts) - {"host", "port", "user", "password", "dbname", "sslmode", "sslrootcert", "connect_timeout"}:
+        fail("Unsupported connection options.")
     host, user = parts.get("host"), parts.get("user")
     if parts.get("dbname") != "postgres" or (host, user, parts.get("port", "5432")) not in (
-        (f"db.{PROJECT}.supabase.co", "postgres", "5432"),
-        (host, f"postgres.{PROJECT}", "5432"),
+        (f"db.{project}.supabase.co", "postgres", "5432"),
+        (host, f"postgres.{project}", "5432"),
     ) or not (
-        host == f"db.{PROJECT}.supabase.co" or re.fullmatch(r"[a-z0-9-]+\.pooler\.supabase\.com", host or "")
+        host == f"db.{project}.supabase.co" or re.fullmatch(r"[a-z0-9-]+\.pooler\.supabase\.com", host or "")
     ) or not parts.get("password"):
-        fail("Use the staging direct or session-pooler database login.")
+        fail("Use the selected project direct or session-pooler database login.")
     parts["sslmode"] = parts.get("sslmode", "require")
     if parts["sslmode"] not in ("require", "verify-full"):
         fail("A TLS connection is required.")
+    if production:
+        parts["sslmode"] = "verify-full"
+        parts["sslrootcert"] = "system"
     parts.setdefault("connect_timeout", "10")
     return conninfo.make_conninfo(**parts)
 
@@ -87,16 +95,16 @@ def file_key(name):
     return f"storage/{BUCKET}/{owner}/{leaf}"
 
 
-def catalog(conn):
+def catalog(conn, schema=SCHEMA):
     rows = conn.execute(
-        "SELECT tablename FROM pg_tables WHERE schemaname = %s ORDER BY tablename", (SCHEMA,)
+        "SELECT tablename FROM pg_tables WHERE schemaname = %s ORDER BY tablename", (schema,)
     ).fetchall()
     counts = {}
     for (name,) in rows:
-        table = sql.Identifier(SCHEMA, name)
+        table = sql.Identifier(schema, name)
         counts[name] = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(table)).fetchone()[0]
     revision, = conn.execute(sql.SQL("SELECT version_num FROM {}").format(
-        sql.Identifier(SCHEMA, "alembic_version"))).fetchone()
+        sql.Identifier(schema, "alembic_version"))).fetchone()
     return revision, counts
 
 
@@ -118,11 +126,11 @@ def storage_inventory(conn):
     return entries
 
 
-def attachment_inventory(conn):
+def attachment_inventory(conn, schema=SCHEMA):
     return conn.execute(sql.SQL(
         "SELECT user_id::text, stored_filename, mime_type, file_size, draft_token, owner_type "
         "FROM {} ORDER BY id"
-    ).format(sql.Identifier(SCHEMA, "attachment"))).fetchall()
+    ).format(sql.Identifier(schema, "attachment"))).fetchall()
 
 
 def reconcile(attachments, objects):
@@ -134,11 +142,11 @@ def reconcile(attachments, objects):
         fail("Attachment records and Storage inventory differ. Resolve pending deletes or orphaned files first.")
 
 
-def storage_download(name, owner, mime, size, tokens, key):
+def storage_download(name, owner, mime, size, tokens, key, project=PROJECT):
     token = tokens.get(owner)
     if not token:
         fail("A Storage read token is required for each object owner.")
-    url = f"https://{PROJECT}.supabase.co/storage/v1/object/authenticated/{BUCKET}/{quote(name, safe='/')}"
+    url = f"https://{project}.supabase.co/storage/v1/object/authenticated/{BUCKET}/{quote(name, safe='/')}"
     request = Request(url, headers={"apikey": key, "Authorization": "Bearer " + token})
     with build_opener(NoRedirect()).open(request, timeout=20) as response:
         data = response.read(size + 1)
@@ -156,8 +164,12 @@ def validate(root, pg_restore="pg_restore"):
     if checksum_path.read_text("ascii").strip() != _checksum(manifest_path):
         fail("Manifest checksum mismatch.")
     m = json.loads(manifest_path.read_text("utf-8"))
-    if (m["format"] != FORMAT or m["project"] != PROJECT or m["environment"] != "staging"
-            or m["schema"] != SCHEMA or m["bucket"] != BUCKET or m["validation"] != "passed"
+    target = (m["project"], m["environment"], m["schema"])
+    if (m["format"] != FORMAT or target not in {
+            (PROJECT, "staging", SCHEMA), (PRODUCTION_PROJECT, "production-readiness", PRODUCTION_SCHEMA)}
+            or (target[1] == "production-readiness" and (m["object_count"] or any(
+                count for name, count in m["table_counts"].items() if name != "alembic_version")))
+            or m["bucket"] != BUCKET or m["validation"] != "passed"
             or not re.fullmatch(r"[a-f0-9]{40}", m["git_commit"])
             or not re.fullmatch(r"[a-f0-9]{12}", m["revision"])
             or datetime.fromisoformat(m["created_at"]).utcoffset() != timezone.utc.utcoffset(None)
@@ -189,7 +201,8 @@ def validate(root, pg_restore="pg_restore"):
             fail("Backup file checksum or size mismatch.")
     archive = root / DUMP
     toc = command(pg_restore, "--list", str(archive), output=True).decode("utf-8", "replace")
-    if f" SCHEMA - {SCHEMA} " not in toc or f" TABLE DATA {SCHEMA} alembic_version " not in toc:
+    schema = m["schema"]
+    if f" SCHEMA - {schema} " not in toc or f" TABLE DATA {schema} alembic_version " not in toc:
         fail("The application schema or migration data is missing from the archive.")
     command(pg_restore, "--file", os.devnull, str(archive))
     return m
@@ -199,10 +212,12 @@ def file_metadata(path):
     return {"size": path.stat().st_size, "sha256": _checksum(path)}
 
 
-def capture(root, dsn, git_commit, tokens, publishable_key, pg_dump="pg_dump", pg_restore="pg_restore"):
+def capture(root, dsn, git_commit, tokens, publishable_key, pg_dump="pg_dump", pg_restore="pg_restore", *, production=False):
+    schema = PRODUCTION_SCHEMA if production else SCHEMA
+    project = PRODUCTION_PROJECT if production else PROJECT
     if not re.fullmatch(r"[a-f0-9]{40}", git_commit):
         fail("Use the exact application commit from the deployment metadata.")
-    dsn = source_dsn(dsn)
+    dsn = source_dsn(dsn, production=production)
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     now = datetime.now(timezone.utc)
@@ -214,24 +229,26 @@ def capture(root, dsn, git_commit, tokens, publishable_key, pg_dump="pg_dump", p
         with psycopg.connect(dsn) as conn:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             snapshot, = conn.execute("SELECT pg_export_snapshot()").fetchone()
-            revision, counts = catalog(conn)
+            revision, counts = catalog(conn, schema)
             inventory = storage_inventory(conn)
-            attachments = attachment_inventory(conn)
+            attachments = attachment_inventory(conn, schema)
+            if production and (inventory or any(count for name, count in counts.items() if name != "alembic_version")):
+                fail("Production readiness capture requires an empty application schema and bucket.")
             reconcile(attachments, inventory)
-            command(pg_dump, "--format=custom", f"--schema={SCHEMA}", f"--snapshot={snapshot}",
+            command(pg_dump, "--format=custom", f"--schema={schema}", f"--snapshot={snapshot}",
                     "--no-password", "--file", str(dump), env=pg_environment(dsn))
             objects = []
             for name, owner, mime, size, _, _ in inventory:
                 path = work / file_key(name)
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                path.write_bytes(storage_download(name, owner, mime, size, tokens, publishable_key))
+                path.write_bytes(storage_download(name, owner, mime, size, tokens, publishable_key, project))
                 objects.append({"name": name, "content_type": mime, **file_metadata(path)})
         with psycopg.connect(dsn) as conn:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            if inventory != storage_inventory(conn) or attachments != attachment_inventory(conn):
+            if inventory != storage_inventory(conn) or attachments != attachment_inventory(conn, schema):
                 fail("Attachments changed during capture. Retry when Storage is quiet.")
         manifest = {
-            "format": FORMAT, "project": PROJECT, "environment": "staging", "schema": SCHEMA,
+            "format": FORMAT, "project": project, "environment": "production-readiness" if production else "staging", "schema": schema,
             "bucket": BUCKET, "created_at": now.isoformat(), "git_commit": git_commit,
             "revision": revision, "table_counts": counts, "dump": file_metadata(dump),
             "object_count": len(objects), "object_bytes": sum(o["size"] for o in objects),
@@ -252,7 +269,9 @@ def validated_packages(root, pg_restore):
     for path in Path(root).iterdir():
         if path.is_dir() and not path.is_symlink() and not path.is_junction() and PACKAGE.fullmatch(path.name):
             try:
-                packages.append((validate(path, pg_restore)["created_at"], path))
+                manifest = validate(path, pg_restore)
+                if manifest["environment"] == "staging":
+                    packages.append((manifest["created_at"], path))
             except (ValueError, TypeError, KeyError, OSError):
                 continue
     return [path for _, path in sorted(packages, reverse=True)]
@@ -273,6 +292,8 @@ def monthly_copy(package, root, pg_restore):
 
 def retain(package, root, pg_restore="pg_restore", secondary=None):
     manifest = validate(package, pg_restore)
+    if manifest["environment"] != "staging":
+        fail("Readiness evidence must not enter regular retention.")
     monthly = root / "monthly"
     monthly.mkdir(parents=True, exist_ok=True, mode=0o700)
     month = manifest["created_at"][:7].replace("-", "")
@@ -289,17 +310,18 @@ def retain(package, root, pg_restore="pg_restore", secondary=None):
 
 def restore_database(package, dsn, pg_restore="pg_restore"):
     manifest = validate(package, pg_restore)
+    schema = manifest["schema"]
     parts = conninfo.conninfo_to_dict(dsn)
     if (parts.get("host") != "127.0.0.1" or not re.fullmatch(r"jc_rehearsal_[a-z0-9_]+", parts.get("dbname", ""))
             or not parts.get("port") or parts["port"] == "5432"):
         fail("Restore requires a dedicated loopback rehearsal database on a separate port.")
     with psycopg.connect(dsn) as conn:
-        if conn.execute("SELECT to_regnamespace(%s)", (SCHEMA,)).fetchone() != (None,):
+        if conn.execute("SELECT to_regnamespace(%s)", (schema,)).fetchone() != (None,):
             fail("The rehearsal database already contains the application schema.")
     command(pg_restore, "--single-transaction", "--no-owner", "--no-password", "--dbname", parts["dbname"],
             str(Path(package) / DUMP), env=pg_environment(dsn))
     with psycopg.connect(dsn) as conn:
-        if catalog(conn) != (manifest["revision"], manifest["table_counts"]):
+        if catalog(conn, schema) != (manifest["revision"], manifest["table_counts"]):
             fail("Restored database does not match the manifest.")
 
 
@@ -311,6 +333,9 @@ def main():
     backup.add_argument("--root", type=Path, required=True)
     backup.add_argument("--git-commit", required=True)
     backup.add_argument("--secondary-monthly", type=Path)
+    readiness = sub.add_parser("production-readiness")
+    readiness.add_argument("--root", type=Path, required=True)
+    readiness.add_argument("--git-commit", required=True)
     check = sub.add_parser("validate")
     check.add_argument("package", type=Path)
     status = sub.add_parser("status")
@@ -334,6 +359,16 @@ def main():
                                tool("pg_dump"), tool("pg_restore"))
                 retain(path, root, tool("pg_restore"), args.secondary_monthly)
                 print(path)
+        elif args.operation == "production-readiness":
+            root = args.root.resolve()
+            if root.name != "production-readiness" or any(
+                part.lower() in {".git", "instance", "the golden snapshot september 2026"} for part in root.parts
+            ):
+                fail("Choose a dedicated production-readiness directory.")
+            with archive_lock(root):
+                path = capture(root, os.environ["JC_PRODUCTION_ADMIN_DATABASE_URL"], args.git_commit,
+                               {}, "", tool("pg_dump"), tool("pg_restore"), production=True)
+            print(path)
         elif args.operation == "validate":
             m = validate(args.package, tool("pg_restore"))
             print(f"Validated {m['revision']} with {m['object_count']} Storage objects.")
