@@ -119,3 +119,24 @@ def test_readiness_package_cannot_contain_application_records(tmp_path, monkeypa
     write_manifest(tmp_path, manifest)
     with pytest.raises(backup.BackupError, match="Invalid backup metadata"):
         backup.validate(tmp_path)
+
+
+def test_production_retention_separates_staging(tmp_path, monkeypatch):
+    root = tmp_path / "cloud"
+    rolling = root / "rolling"
+    valid = rolling / "jc-cloud-20260102T010101000000Z-00000002"
+    staging = rolling / "jc-cloud-20260101T010101000000Z-00000001"
+    package(staging, monkeypatch)
+    m, _ = package(valid, monkeypatch, 2)
+    m.update(project=backup.PRODUCTION_PROJECT, schema=backup.PRODUCTION_SCHEMA,
+             environment="production")
+    write_manifest(valid, m)
+    monkeypatch.setattr(backup, "command", lambda *a, **kw: (
+        (" SCHEMA - " + backup.PRODUCTION_SCHEMA + " \n TABLE DATA " +
+         backup.PRODUCTION_SCHEMA + " alembic_version \n SCHEMA - " + backup.SCHEMA +
+         " \n TABLE DATA " + backup.SCHEMA + " alembic_version ").encode()
+        if kw.get("output") else None))
+    backup.retain(valid, root, environment="production")
+    assert backup.validated_packages(rolling, "pg_restore", "production") == [valid]
+    assert backup.validated_packages(rolling, "pg_restore") == [staging]
+    assert staging.exists()

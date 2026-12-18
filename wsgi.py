@@ -97,6 +97,15 @@ def hosted_app(config, environment):
                       PROPAGATE_EXCEPTIONS=False)
     app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
 
+    @app.get("/release.json")
+    def release():
+        import re
+        sha = os.getenv("VERCEL_GIT_COMMIT_SHA", "")
+        project = os.getenv("VERCEL_PROJECT_ID", "")
+        if not re.fullmatch(r"[a-f0-9]{40}", sha):
+            return jsonify(error="Release metadata unavailable"), 503
+        return jsonify(project=project, git_commit=sha)
+
     @app.errorhandler(Exception)
     def handle_hosted_error(error):
         if isinstance(error, HTTPException):

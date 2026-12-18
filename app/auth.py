@@ -143,7 +143,7 @@ def gate():
         return
     if not request.is_secure and (not config["JC_LOOPBACK_HTTP"] or not loopback()):
         abort(403)
-    if request.endpoint in {"static", "auth.login"}:
+    if request.endpoint in {"static", "auth.login", "release"}:
         return
     try:
         verify(request.cookies.get(cookie_name("access")))

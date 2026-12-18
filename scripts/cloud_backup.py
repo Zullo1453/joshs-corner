@@ -265,7 +265,7 @@ def capture(root, dsn, git_commit, tokens, publishable_key, pg_dump="pg_dump", p
     return package
 
 
-def validated_packages(root, pg_restore):
+def validated_packages(root, pg_restore, environment='staging'):
     packages = []
     if not Path(root).is_dir():
         return []
@@ -273,7 +273,7 @@ def validated_packages(root, pg_restore):
         if path.is_dir() and not path.is_symlink() and not path.is_junction() and PACKAGE.fullmatch(path.name):
             try:
                 manifest = validate(path, pg_restore)
-                if manifest["environment"] == "staging":
+                if manifest["environment"] == environment:
                     packages.append((manifest["created_at"], path))
             except (ValueError, TypeError, KeyError, OSError):
                 continue
@@ -284,7 +284,8 @@ def monthly_copy(package, root, pg_restore):
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     destination = root / package.name
     if destination.exists():
-        validate(destination, pg_restore)
+        if validate(destination, pg_restore) != validate(package, pg_restore):
+            fail("Existing monthly copy differs from source.")
         return
     with tempfile.TemporaryDirectory(prefix=".copy-", dir=root) as temp:
         copy = Path(temp) / "package"
@@ -293,21 +294,21 @@ def monthly_copy(package, root, pg_restore):
         copy.rename(destination)
 
 
-def retain(package, root, pg_restore="pg_restore", secondary=None):
+def retain(package, root, pg_restore="pg_restore", secondary=None, *, environment="staging"):
     manifest = validate(package, pg_restore)
-    if manifest["environment"] != "staging":
+    if environment not in ("staging", "production") or manifest["environment"] != environment:
         fail("Readiness evidence must not enter regular retention.")
     monthly = root / "monthly"
     monthly.mkdir(parents=True, exist_ok=True, mode=0o700)
     month = manifest["created_at"][:7].replace("-", "")
-    existing = [path for path in validated_packages(monthly, pg_restore) if path.name[9:15] == month]
+    existing = [path for path in validated_packages(monthly, pg_restore, environment) if path.name[9:15] == month]
     monthly_package = existing[0] if existing else monthly / package.name
     if not existing:
         monthly_copy(package, monthly, pg_restore)
     if secondary:
         monthly_copy(monthly_package, secondary, pg_restore)
     for directory, limit in ((root / "rolling", 10), (monthly, 12)):
-        for obsolete in validated_packages(directory, pg_restore)[limit:]:
+        for obsolete in validated_packages(directory, pg_restore, environment)[limit:]:
             shutil.rmtree(obsolete)
 
 
