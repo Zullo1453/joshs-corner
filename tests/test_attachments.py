@@ -33,6 +33,12 @@ def test_local_image_sanitisation_allows_only_attachment_routes():
     assert sanitise_rich_text_html('<img src="https://example.com/a.png"><img src="data:image/png;base64,x">') == ""
 
 
+def test_malformed_image_attributes_are_rejected_or_ignored():
+    assert sanitise_rich_text_html('<img src>') == ""
+    assert sanitise_rich_text_html('<img src="/attachments/1" width height class alt>') == '<img src="/attachments/1">'
+    assert sanitise_rich_text_html('<img src="/attachments/1" width="²" height="' + '9' * 5000 + '">') == '<img src="/attachments/1">'
+
+
 def test_image_formatting_sanitisation_keeps_only_trusted_classes():
     value = ('<img src="/attachments/3" class="image-size-large image-align-right injected" '
              'style="width:999px" onclick="bad()" alt="okay">')

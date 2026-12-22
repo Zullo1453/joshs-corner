@@ -42,7 +42,7 @@ class SafeNoteHTMLParser(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag == "img":
             attributes = dict(attrs)
-            source = attributes.get("src", "")
+            source = attributes.get("src") or ""
             if not LOCAL_ATTACHMENT_RE.fullmatch(source):
                 return
             safe = [f'src="{escape(source, quote=True)}"']
@@ -50,10 +50,10 @@ class SafeNoteHTMLParser(HTMLParser):
             if alt:
                 safe.append(f'alt="{escape(alt[:200], quote=True)}"')
             for dimension in ("width", "height"):
-                value = attributes.get(dimension, "")
-                if value.isdigit() and 1 <= int(value) <= 2560:
+                value = attributes.get(dimension) or ""
+                if value.isascii() and value.isdecimal() and len(value) <= 4 and 1 <= int(value) <= 2560:
                     safe.append(f'{dimension}="{int(value)}"')
-            classes = [name for name in attributes.get("class", "").split() if name in IMAGE_FORMAT_CLASSES]
+            classes = [name for name in (attributes.get("class") or "").split() if name in IMAGE_FORMAT_CLASSES]
             if classes:
                 safe.append(f'class="{" ".join(classes)}"')
             self.parts.append("<img " + " ".join(safe) + ">")

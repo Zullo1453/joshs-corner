@@ -10,7 +10,7 @@ import json
 import tempfile
 import zipfile
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 LOGGER = logging.getLogger(__name__)
 ROLLING_PACKAGE_LIMIT = 10
@@ -101,19 +101,32 @@ def validate_backup_package(package_path: Path) -> dict:
             if package.testzip() is not None or "manifest.json" not in names:
                 raise ValueError("Backup package is corrupt or incomplete")
             for name in names:
-                pure = Path(name)
-                if pure.is_absolute() or ".." in pure.parts:
+                pure = PurePosixPath(name)
+                if (pure.is_absolute() or ".." in pure.parts or pure.as_posix() != name
+                        or "\\" in name or ":" in name):
                     raise ValueError("Backup package contains an unsafe path")
             manifest = json.loads(package.read("manifest.json"))
-            if manifest.get("format_version") != 2 or manifest.get("database_filename") != "joshs_corner.db":
+            if not isinstance(manifest, dict) or manifest.get("format_version") != 2 or manifest.get("database_filename") != "joshs_corner.db":
                 raise ValueError("Backup manifest is invalid")
             listed = manifest.get("files", [])
+            if not isinstance(listed, list) or any(not isinstance(item, dict) for item in listed):
+                raise ValueError("Backup manifest file inventory is invalid")
+            listed_names = [item.get("path") for item in listed]
+            if (any(not isinstance(name, str) for name in listed_names)
+                    or len(names) != len(set(names)) or len(listed_names) != len(set(listed_names))
+                    or set(names) != set(listed_names) | {"manifest.json"}
+                    or "joshs_corner.db" not in listed_names
+                    or any(name != "joshs_corner.db" and not name.startswith("uploads/") for name in listed_names)):
+                raise ValueError("Backup manifest does not match archive inventory")
+            uploads = [item for item in listed if item["path"].startswith("uploads/")]
             for item in listed:
                 name = item.get("path", "")
-                if name not in names or _checksum_stream(package.open(name)) != item.get("sha256"):
+                if (type(item.get("size")) is not int or item["size"] != package.getinfo(name).file_size
+                        or _checksum_stream(package.open(name)) != item.get("sha256")):
                     raise ValueError("Backup package checksum validation failed")
-            if "joshs_corner.db" not in names:
-                raise ValueError("Backup package has no database")
+            if (manifest.get("attachment_count") != len(uploads)
+                    or manifest.get("total_upload_size") != sum(item["size"] for item in uploads)):
+                raise ValueError("Backup manifest upload totals do not match archive")
             with tempfile.TemporaryDirectory(prefix="joshs_corner_verify_") as temporary_name:
                 database = Path(temporary_name) / "database.db"; database.write_bytes(package.read("joshs_corner.db"))
                 if not integrity_check(database):
@@ -284,6 +297,8 @@ def restore_backup_package(source: Path, target: Path, uploads_target: Path | No
     if replace_live:
         if safety_backup_dir is None:
             raise PermissionError("A safety backup directory is required for live replacement")
+        if uploads_target.exists():
+            raise PermissionError("Live upload replacement requires a separately prepared empty target")
         create_backup(target, safety_backup_dir)
     temporary_root = Path(tempfile.mkdtemp(prefix="joshs_corner_restore_"))
     try:
@@ -305,11 +320,11 @@ def restore_backup_package(source: Path, target: Path, uploads_target: Path | No
             shutil.move(str(database_temp), target)
             if uploads_temp.exists(): shutil.move(str(uploads_temp), uploads_target)
         else:
+            if uploads_target.exists():
+                raise PermissionError("Live upload replacement requires a separately prepared empty target")
             database_replacement = target.with_suffix(target.suffix + ".tmp")
             shutil.copy2(database_temp, database_replacement)
             os.replace(database_replacement, target)
-            if uploads_target.exists():
-                raise PermissionError("Live upload replacement requires a separately prepared empty target")
             if uploads_temp.exists(): shutil.move(str(uploads_temp), uploads_target)
     finally:
         shutil.rmtree(temporary_root, ignore_errors=True)

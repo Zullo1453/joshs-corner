@@ -1,4 +1,6 @@
+import json
 import sqlite3
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -14,6 +16,43 @@ from app.models import Automation, AutomationRun, CurrencyPair, WeatherLocation
 
 HUB_PATHS = ("/", "/journal/", "/notes/", "/todos/", "/games/", "/watchlist/", "/reading/")
 AUTOMATION_PATHS = ("/automations", "/automations/weather", "/automations/currency", "/automations/health", "/automations/usage")
+
+
+@pytest.mark.parametrize("omitted", ["joshs_corner.db", "uploads/test.png"])
+def test_backup_rejects_incomplete_manifest(tmp_path, omitted):
+    database = tmp_path / "source.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE example (value TEXT)")
+    uploads = tmp_path / "files"
+    uploads.mkdir()
+    (uploads / "test.png").write_bytes(b"fictional attachment")
+    package = create_backup_package(database, uploads, tmp_path / "backups")
+    corrupt = tmp_path / "corrupt.zip"
+    with zipfile.ZipFile(package) as source, zipfile.ZipFile(corrupt, "w") as target:
+        manifest = json.loads(source.read("manifest.json"))
+        manifest["files"] = [item for item in manifest["files"] if item["path"] != omitted]
+        for name in source.namelist():
+            target.writestr(name, json.dumps(manifest) if name == "manifest.json" else source.read(name))
+    with pytest.raises(ValueError, match="inventory"):
+        validate_backup_package(corrupt)
+
+
+def test_restore_rejects_existing_upload_target_before_replacing_database(tmp_path):
+    source = tmp_path / "source.db"
+    target = tmp_path / "target.db"
+    for path, value in ((source, "backup"), (target, "original")):
+        with sqlite3.connect(path) as connection:
+            connection.execute("CREATE TABLE example (value TEXT)")
+            connection.execute("INSERT INTO example VALUES (?)", (value,))
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    (uploads / "original.png").write_bytes(b"original")
+    package = create_backup_package(source, tmp_path / "absent", tmp_path / "backups")
+    with pytest.raises(PermissionError, match="upload replacement"):
+        restore_backup(package, target, replace_live=True, safety_backup_dir=tmp_path / "safety", uploads_target=uploads)
+    with sqlite3.connect(target) as connection:
+        assert connection.execute("SELECT value FROM example").fetchone() == ("original",)
+    assert (uploads / "original.png").read_bytes() == b"original"
 
 
 def test_shared_navigation_identifies_hub_and_links_top_level_sections(client):
